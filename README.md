@@ -1,1 +1,1 @@
-# Inequality-CO2-StatAnlysis
+# Inequality-CO2-StatAnalysis
