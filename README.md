@@ -2,7 +2,7 @@
 
 This repository houses a statistical analysis project that uses a gamma regression to test whether income inequality (Gini coefficient) is associated with CO2 emissions per capita across 157 countries (2010 to 2019 averages), holding GDP per capita and fossil fuel production per capita constant.
 
-**Read the Blog post here:** [https://ashrcho.github.io/Inequality-CO2-StatAnalysis/reports/blog-post.html]
+**Read the Blog post here:** https://ashrcho.github.io/Inequality-CO2-StatAnalysis/reports/blog-post.html
 
 ## Repository structure
 
