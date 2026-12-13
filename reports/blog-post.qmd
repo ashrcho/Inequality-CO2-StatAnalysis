@@ -1,0 +1,481 @@
+---
+title: "Economic Realities and Climate Outcomes: A statistical analysis of income inequality and CO2 emissions"
+description: "In this project I use a gamma regression to investigate whether a relationship between income inequality, measured by the Gini coefficient, and CO2 emissions per capita exists at the country level across 157 countries from 2010 to 2019, holding GDP per capita (average estimated income) and fossil fuel production per capita constant."
+author:
+  - name: Ashwin Chockkalingam
+date: 2026-12-12
+categories: [R, Statistics, Climate, Economics, Policy]
+format:
+  html:
+    code-fold: true
+    code-summary: "Show code"
+    toc: true
+    fig-width: 8
+    fig-height: 5
+execute:
+  warning: false
+  message: false
+---
+
+# Introduction
+
+Anthropogenic climate change is undisputedly the foremost environmental issue of our time. Year after year, higher temperatures are contributing to worsening conditions on our planet. It is also well established that carbon dioxide, among the greenhouse gases released into the atmosphere, is the most significant contributor to anthropogenic climate change due to the sheer volume emitted by humans through the burning of fossil fuels. NOAA's Global Monitoring Laboratory estimates that CO2 accounts for about 81 percent of the increase in the heating influence of human-produced greenhouse gases since 1990 (NOAA Global Monitoring Laboratory, 2026).
+
+Given this reality, it is crucial that we understand how and why countries emit the amounts of carbon dioxide they do. A lot of research has examined the effects of economic factors like GDP and income growth on carbon emissions, but the relationship between a country's level of income inequality and carbon emissions has been studied far less. I believe it is important to study this question because, as governments pursue different policies, they might not understand the unintended consequences those policies may have for carbon emissions, and with climate change as an ever-present danger, it is crucial that policymakers have the necessary context when making impactful decisions.
+
+The most relevant prior study done on the topic is 'Carbon Emissions and Income Inequality' by Ravallion et al. (2000), who found a small but significant negative relationship between income inequality and per capita carbon emissions at the country level using 1980s average Gini data for 42 countries and emissions data from 1975 to 1992. My analysis attempts to update Ravallion et al.'s findings using more recent data (2010 to 2019) and a larger set of countries (157). However, because the approach and methodology I use differ considerably from theirs, the two sets of results can be compared only loosely.
+
+**Research question**: *Is there a relationship, positive or negative, between income inequality, as measured via the Gini coefficient, and CO2 emissions per capita across countries, holding GDP per capita and fossil fuel production per person constant?*
+
+# Directed Acyclic Graph
+
+Drawing a directed acyclic graph, abbreviated as DAG, helps identify the variables relevant to the predictor and response variables and sort out whether to include those variables in the model by identifying whether they are mediators, confounders, or colliders.
+
+```{mermaid}
+flowchart LR
+    GDP["GDP per capita"]
+    Fossil["Fossil fuel production per capita"]
+    Gov["Governance"]
+    Gini["Income inequality (Gini)"]
+    Cons["Household consumption"]
+    CO2["CO2 emissions per capita"]
+
+    Gini --> CO2
+    Gini --> Cons
+    Cons --> CO2
+    GDP --> Gini
+    GDP --> CO2
+    Fossil --> CO2
+    Fossil --> Gov
+    Gov --> Gini
+    Gov --> CO2
+```
+
+- **Gini → CO2:** the relationship being tested.
+- **Gini → Household consumption → CO2:** inequality changes who can afford energy-intensive goods, and that consumption drives CO2.
+- **GDP per capita → Gini:** richer countries can afford bigger welfare states, with more taxes and transfers.
+- **GDP per capita → CO2:** on average, a higher GDP per capita means people have more money on average to spend on things like cars and household appliances that contribute to CO2 emissions.
+- **Fossil production per capita → CO2:** countries with significant fossil fuel resources utilize them for cheap energy.
+- **Fossil production per capita → Governance:** fossil fuels, specifically oil, can be very lucrative and central to a petrostate's economy, and petrostates tend to have autocratic forms of governance to maintain control over the resource.
+- **Governance → Gini:** how resources and capital can be attained or distributed are political choices (e.g., capitalism vs. socialism).
+- **Governance → CO2:** governments choose what types of policies to pursue as it relates to emitting carbon.
+
+**Mediators:** household consumption
+
+**Confounders:** GDP per capita, fossil production per capita, governance
+
+# Data
+
+Based on the DAG, it would be relevant to include GDP per capita, fossil production per capita, and governance in the model. However, holding governance constant is difficult. Indices exist that measure governance, but they can tend to be biased by who is attributing certain qualities to certain governments. I therefore left governance out of the model, which is a limitation of this analysis.
+
+**CO2 emissions per capita:** 
+CO2 emissions per capita data is from the [Our World in Data CO2 dataset](https://github.com/owid/co2-data). `co2_per_capita` from this dataset was used, and it tracks territorial CO2 emissions, meaning CO2 emitted within the country's borders, per person for each country annually.
+
+**Income inequality (Gini Index):** 
+Gini Index data is from the [Standardized World Income Inequality Database](https://fsolt.org/swiid/) created by Frederick Solt. SWIID collects Gini data from many different sources and standardizes them, making them comparable across countries. I used `gini_disp` from this dataset, which is income after taxes and transfers, reflecting what households can actually spend on carbon-emitting goods. Because many values are estimates filled in for years without data, they are least precise for countries with sparse data (often the ones in the global south).
+
+**Fossil fuel production per capita:** 
+Fossil fuel production data is from the [Our World in Data energy dataset](https://github.com/owid/energy-data). I summed `coal_production_per_capita_kwh`, `gas_production_per_capita_kwh` and `oil_production_per_capita_kwh` to create a fossil fuel production per capita variable and use it as a stand-in for fossil resource abundance.
+
+**GDP per capita:** 
+GDP data is also from the [Our World in Data CO2 dataset](https://github.com/owid/co2-data), which gets its GDP figures from the [Maddison Project Database 2023](https://www.rug.nl/ggdc/historicaldevelopment/maddison/releases/maddison-project-database-2023). GDP is in international dollars at 2011 prices to adjust for differences in living costs, and I divided it by population to get GDP per capita.
+
+## Data Cleaning
+
+A decent amount of data cleaning had to be done to get the data prepared for this statistical analysis. Here are the steps I took:
+
+1. Filtered each of the datasets to rows from 2010 to 2019, a date range that all the datasets had decent information on for most countries. I also wanted to avoid any anomalies caused by COVID-19 in 2020.
+2. Averaged each country's rows in every dataset to get one value per variable, flattening the date range. This was done instead of choosing just one year so that random year-to-year differences could not drive the results.
+3. Renamed country names in the SWIID dataset to match the Our World in Data dataset's spellings.
+4. Joined the three datasets by country, which resulted in 182 countries.
+5. Dropped countries with missing values: 24 without GDP data (mostly small island states) and Puerto Rico without CO2 data, leaving *157 countries* total.
+
+```{r}
+#| label: setup
+#| code-summary: "Load packages"
+
+library(tidyverse)
+library(broom)   # tidy() turns model output into a data frame
+library(knitr)   # kable() formats tables
+```
+
+```{r}
+#| label: load-data
+#| code-summary: "Load data"
+
+swiid <- read_csv("data/swiid9_92/swiid9_92_summary.csv")
+owid_co2 <- read_csv("data/owid_co2.csv")
+owid_energy <- read_csv("data/owid_energy.csv")
+```
+
+```{r}
+#| label: clean-data
+#| code-summary: "Clean, average and join"
+
+# SWIID country names that differ from OWID spelling
+new_names <- c("Congo-Brazzaville" = "Congo",
+               "Congo-Kinshasa" = "Democratic Republic of Congo",
+               "Czech Republic" = "Czechia",
+               "Côte d'Ivoire" = "Cote d'Ivoire",
+               "Korea" = "South Korea",
+               "Micronesia" = "Micronesia (country)",
+               "Palestinian Territories" = "Palestine",
+               "St. Kitts and Nevis" = "Saint Kitts and Nevis",
+               "St. Lucia" = "Saint Lucia",
+               "St. Vincent and Grenadines" = "Saint Vincent and the Grenadines",
+               "São Tomé and Príncipe" = "Sao Tome and Principe",
+               "Timor-Leste" = "East Timor")
+
+# keep needed columns, rename SWIID countries, filter to 2010-2019
+swiid_clean <- swiid |>
+  select(country, year, gini_disp) |>
+  mutate(country = coalesce(new_names[country], country)) |>
+  filter(year >= 2010, year <= 2019)
+
+owid_co2_clean <- owid_co2 |>
+  select(country, year, co2_per_capita, gdp, population) |>
+  filter(year >= 2010, year <= 2019) |>
+  mutate(gdp_per_capita = gdp / population)   # per person each year, before averaging
+
+owid_energy_clean <- owid_energy |>
+  select(country, year,
+         coal_production_per_capita_kwh,
+         gas_production_per_capita_kwh,
+         oil_production_per_capita_kwh) |>
+  filter(year >= 2010, year <= 2019)
+
+# average each country to one row
+swiid_avg <- swiid_clean |>
+  group_by(country) |>
+  summarize(gini_disp = mean(gini_disp, na.rm = TRUE))
+
+owid_co2_avg <- owid_co2_clean |>
+  group_by(country) |>
+  summarize(co2_per_capita = mean(co2_per_capita, na.rm = TRUE),
+            gdp_per_capita = mean(gdp_per_capita, na.rm = TRUE))
+
+owid_energy_avg <- owid_energy_clean |>
+  group_by(country) |>
+  summarize(coal_production_per_capita_kwh = mean(coal_production_per_capita_kwh, na.rm = TRUE),
+            gas_production_per_capita_kwh = mean(gas_production_per_capita_kwh, na.rm = TRUE),
+            oil_production_per_capita_kwh = mean(oil_production_per_capita_kwh, na.rm = TRUE))
+
+# join, sum the three fuels (all in kWh), keep complete countries
+model_data <- swiid_avg |>
+  left_join(owid_co2_avg, by = "country") |>
+  left_join(owid_energy_avg, by = "country") |>
+  mutate(fossil_production_per_capita_kwh = coal_production_per_capita_kwh +
+           gas_production_per_capita_kwh +
+           oil_production_per_capita_kwh)
+
+dropped <- model_data |> filter(if_any(everything(), is.na))   # countries lost to missing data
+
+model_data <- model_data |> drop_na()
+```
+
+# Exploratory Data Analysis
+In this section I check how the response variable is distributed, how it relates to each predictor, as well as a predictor plotted against another to check for collinearity. These visualizations helped me narrow down which regression model to use and which scale each variable should be on.
+
+**[CO2 emissions per capita histogram]{.underline}**
+
+```{r}
+#| label: co2-dist
+
+ggplot(model_data, aes(x = co2_per_capita)) +
+  geom_histogram(bins = 30) +
+  labs(x = "CO2 emissions per capita (tonnes per year, 2010–2019 average)",
+       y = "Number of countries")
+```
+
+**[Each predictor against CO2 per capita (log scale): Gini unlogged, GDP and fossil production logged]{.underline}**
+
+```{r}
+#| label: predictors
+#| fig-width: 10
+
+model_data |>
+  transmute(co2_per_capita,
+            `Gini (disposable income)` = gini_disp,
+            `log(GDP per capita)` = log(gdp_per_capita),
+            `log(1 + fossil production per capita)` = log1p(fossil_production_per_capita_kwh)) |>
+  pivot_longer(-co2_per_capita, names_to = "predictor", values_to = "value") |>
+  ggplot(aes(x = value, y = co2_per_capita)) +
+  geom_point(alpha = 0.6) +
+  scale_y_log10() +
+  facet_wrap(~ predictor, scales = "free_x") +
+  labs(x = NULL, y = "CO2 per capita (tonnes per year, log scale)")
+```
+
+**[Gini against GDP per capita]{.underline}**
+
+```{r}
+#| label: gini-gdp
+
+ggplot(model_data, aes(x = gdp_per_capita, y = gini_disp)) +
+  geom_point(alpha = 0.6) +
+  scale_x_log10(labels = scales::label_dollar()) +
+  labs(x = "GDP per capita (2011 international $, log scale)",
+       y = "Gini (disposable income)")
+```
+
+**[CO2 against GDP per capita on the raw scale (left) and log scales (right)]{.underline}**
+
+```{r}
+#| label: gdp-fan
+#| fig-width: 10
+
+p_raw <- ggplot(model_data, aes(x = gdp_per_capita, y = co2_per_capita)) +
+  geom_point(alpha = 0.6) +
+  scale_x_continuous(labels = scales::label_dollar()) +
+  labs(x = "GDP per capita (2011 int. $)",
+       y = "CO2 per capita (tonnes per year)")
+
+p_log <- p_raw +
+  scale_x_log10(labels = scales::label_dollar()) +
+  scale_y_log10() +
+  labs(x = "GDP per capita (2011 int. $, log scale)",
+       y = "CO2 per capita (log scale)")
+
+patchwork::wrap_plots(p_raw, p_log)   # needs the patchwork package installed
+```
+
+**Main takeaways from EDA:**
+
+- CO2 per capita (which can only be positive) is strongly right-skewed.
+- CO2 falls as Gini rises.
+- Gini and GDP are fairly scattered, but past $10,000 GDP shows a negative trend.
+- Log GDP is correlated fairly linearly with CO2.
+- A lot of countries produce no fossil fuels, but we still need to include them in the analysis. Fossil production can be included as log(1 + x) to keep those zeros.
+
+
+# Statistical Model
+
+## Model specification
+
+Based on what we learned from the exploratory data analysis, we can now decide which model to use and how to include the variables. 
+
+For this analysis, I ended up utilizing the gamma model. I came to that decision because our response was continuous, could not be negative, was right-skewed, and the spread increased as GDP increased in the CO2 vs GDP plot. For the link argument, I chose log to keep the predictions positive and so that β1 represents a percentage change rather than a fixed number of tonnes. I logged GDP and fossil production because they were initially skewed but were roughly linear on the log scale. The addition of 1 to the fossil production log ensured that countries that did not produce fossil fuels were also included in the analysis.
+
+$$
+\begin{aligned}
+\text{CO2}_i &\sim \text{Gamma}(\mu_i, \alpha) \\
+\log(\mu_i) &= \beta_0 + \beta_1\,\text{Gini}_i + \beta_2 \log(\text{GDP}_i) + \beta_3 \log(1 + \text{Fossil}_i)
+\end{aligned}
+$$
+
+- $\text{CO2}_i$: CO2 emissions per capita for country $i$ (tonnes per year, 2010 to 2019 average)
+- $\mu_i$: expected CO2 per capita for country $i$
+- $\alpha$: gamma shape parameter
+- $\beta_0$: intercept
+- $\beta_1$: coefficient on Gini
+- $\beta_2$: coefficient on log GDP per capita
+- $\beta_3$: coefficient on log(1 + fossil fuel production per capita)
+- $\text{Gini}_i$: disposable income Gini (0 to 100)
+- $\text{GDP}_i$: GDP per capita (2011 international dollars)
+- $\text{Fossil}_i$: fossil fuel production per capita (kWh)
+
+## Hypotheses
+
+**Null hypothesis ($H_0$):** Holding GDP per capita and fossil fuel production per capita constant, there is no relationship between income inequality and CO2 emissions per capita.
+$$
+H_0: \beta_1 = 0
+$$
+**Alternative hypothesis ($H_A$):** Holding GDP per capita and fossil fuel production per capita constant, there is a relationship between income inequality and CO2 emissions per capita, either positive or negative.
+$$
+H_A: \beta_1 \neq 0
+$$
+
+**[Gini against CO2 per capita within income terciles]{.underline}**
+
+```{r}
+#| label: hypothesis
+
+model_data |>
+  mutate(income_group = factor(ntile(gdp_per_capita, 3),
+                               levels = 1:3,
+                               labels = c("Low income", "Middle income", "High income"))) |>
+  ggplot(aes(x = gini_disp, y = co2_per_capita, color = income_group)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE) +
+  scale_y_log10() +
+  labs(x = "Gini (disposable income)",
+       y = "CO2 per capita\n(tonnes per year, log scale)",
+       color = "Income tercile") +
+  theme(legend.position = "bottom")
+```
+
+This plot shows Gini on the x-axis and CO2 per capita on the y-axis, with countries split into three income groups to roughly preview what the model is testing. If $H_0$ is true, the lines within each income group should be flat. They are close to flat compared to the steep overall decline seen in the EDA, which suggests that much of that decline might be attributable to income.
+
+# Fitting and Checking the Model
+
+```{r}
+#| label: fit-models
+#| code-summary: "Fit the unadjusted and adjusted models"
+
+# unadjusted: Gini alone
+model_unadj <- glm(co2_per_capita ~ gini_disp,
+                   family = Gamma(link = "log"),
+                   data = model_data)
+
+# adjusted: confounders from the DAG
+model_adj <- glm(co2_per_capita ~ gini_disp + log(gdp_per_capita) +
+                   log1p(fossil_production_per_capita_kwh),
+                 family = Gamma(link = "log"),
+                 data = model_data)
+```
+
+**[Residuals from the adjusted model]{.underline}**
+
+```{r}
+#| label: resid-1
+
+resid_df <- tibble(
+  fitted   = fitted(model_adj),
+  resid    = rstandard(model_adj),     # standardized deviance residuals
+  producer = model_data$fossil_production_per_capita_kwh > 0
+)
+
+ggplot(resid_df, aes(x = fitted, y = resid, color = producer)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(alpha = 0.7) +
+  geom_smooth(aes(group = 1), method = "loess", se = FALSE, color = "black") +
+  scale_x_log10() +
+  labs(x = "Fitted CO2 per capita (tonnes per year, log scale)",
+       y = "Standardized deviance residual",
+       color = "Fossil producer")
+```
+
+This graph shows the residuals and a smoothed line drawn through the points. A flat line at 0 would show that the model is neither under- nor over-predicting. Our curved line shows that it over-predicts at both ends of the range for low- and high-CO2 emitters. I also colored the points by whether a country is a fossil producer to check whether the model handles countries that produce no fossil fuels, which we transformed by adding 1 before taking the log. Producers and non-producers fall on both sides of zero, so the model is not consistently over- or under-predicting the non-producers. The model over-predicts mostly on the right side. Understanding why the model is over-predicting and fixing it should be the next steps of this analysis.
+
+# Results
+
+**[The Gini coefficient in the unadjusted and adjusted models]{.underline}**
+
+To make β1 more intuitive for the context of the question I converted it back to the percent change in expected CO2 per capita for a 1-point increase in Gini using (exp(β1) − 1) × 100. The table also shows 95% confidence intervals for this percent change.
+
+```{r}
+#| label: gini-table
+
+gini_table <- bind_rows(
+  tidy(model_unadj, conf.int = TRUE) |> mutate(model = "Unadjusted (Gini only)"),
+  tidy(model_adj,   conf.int = TRUE) |> mutate(model = "Adjusted (log GDP, fossil production)")
+) |>
+  filter(term == "gini_disp") |>
+  mutate(pct      = (exp(estimate)  - 1) * 100,   # percent change per 1 Gini point
+         pct_low  = (exp(conf.low)  - 1) * 100,
+         pct_high = (exp(conf.high) - 1) * 100,
+         p = if_else(p.value < 0.001, "< 0.001", sprintf("%.3f", p.value))) |>
+  select(model, estimate, std.error, pct, pct_low, pct_high, p)
+
+kable(gini_table,
+      digits = c(0, 4, 4, 2, 2, 2, 0),
+      col.names = c("Model", "β1", "SE",
+                    "% change per Gini point", "CI low (%)", "CI high (%)", "p-value"))
+```
+
+Without controlling for GDP per capita and fossil fuel production per capita, a 1-point increase in Gini is associated with about 4.8% lower CO2 per capita (statistically significant). Once GDP per capita and fossil fuel production are held constant, the estimate shrinks to about −0.45% per Gini point (not statistically significant). Without the control variables, low-Gini countries tend to be richer and high-Gini countries tend to be poorer, which explains why the Gini coefficient appears to show a larger relationship. It is probably that large because it is picking up the income difference. Once the model compares countries with similar incomes, little of the Gini relationship remains, which aligns with what we predicted earlier.
+
+**[All coefficients in the adjusted model]{.underline}**
+
+This table shows every coefficient in the adjusted model as R estimates it, without converting to percent changes like we did in the previous table.
+
+```{r}
+#| label: main-table
+
+tidy(model_adj, conf.int = TRUE) |>
+  mutate(term = recode(term,
+                       "(Intercept)" = "Intercept",
+                       "gini_disp" = "Gini (disposable income)",
+                       "log(gdp_per_capita)" = "log(GDP per capita)",
+                       "log1p(fossil_production_per_capita_kwh)" = "log(1 + fossil production per capita)"),
+         p = if_else(p.value < 0.001, "< 0.001", sprintf("%.3f", p.value))) |>
+  select(term, estimate, std.error, conf.low, conf.high, p) |>
+  kable(digits = c(0, 4, 4, 4, 4, 0),
+        col.names = c("Term", "Estimate (log scale)", "SE", "95% CI low", "95% CI high", "p-value"))
+```
+
+Important to note that we can't interpret the intercept on this table because it is the predicted CO2 for a country with a Gini of 0, a GDP per capita of $1 (where log GDP is 0) and no fossil production all at once, which is an impossible scenario.
+
+Both control variables show a statistically significant positive relationship with CO2 emissions per capita (coefficients of about 1.1 for log GDP and 0.047 for log fossil production), supporting our inclusion of them in this model.
+
+Because GDP and CO2 are both on log scales, the GDP coefficient of about 1.1 means a 1% richer country emits about 1.1% more CO2.
+
+
+
+**[Predicted CO2 per capita across the observed Gini range]{.underline}**
+
+Unadjusted and adjusted for income and fossil production, with 95% confidence bands.
+
+```{r}
+#| label: predictions
+
+pred_grid <- tibble(
+  gini_disp = seq(min(model_data$gini_disp), max(model_data$gini_disp), length.out = 200),
+  gdp_per_capita = median(model_data$gdp_per_capita),
+  fossil_production_per_capita_kwh = median(model_data$fossil_production_per_capita_kwh)
+)
+
+# predict on the log scale, build the interval there, then back-transform
+add_preds <- function(model, label) {
+  p <- predict(model, newdata = pred_grid, type = "link", se.fit = TRUE)
+  pred_grid |>
+    mutate(model = label,
+           fit   = exp(p$fit),
+           lower = exp(p$fit - 1.96 * p$se.fit),
+           upper = exp(p$fit + 1.96 * p$se.fit))
+}
+
+preds <- bind_rows(
+  add_preds(model_unadj, "Unadjusted (Gini only)"),
+  add_preds(model_adj,   "Adjusted for income and fossil production")
+)
+
+ggplot(preds, aes(x = gini_disp, y = fit, color = model, fill = model)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.2, color = NA) +
+  geom_line(linewidth = 1) +
+  geom_rug(data = model_data, aes(x = gini_disp), inherit.aes = FALSE, alpha = 0.4) +
+  labs(x = "Gini (disposable income)",
+       y = "Predicted CO2 per capita\n(tonnes per year)",
+       color = NULL, fill = NULL) +
+  theme(legend.position = "bottom")
+```
+
+In the unadjusted model, predicted CO2 falls steeply as Gini increases. The adjusted line is nearly flat. The confidence bands are widest at either end of the Gini range where there are only a few countries.
+
+## Interpretation
+
+With a p-value of 0.42 for β1, I fail to reject the null hypothesis. Our analysis found that once income and fossil fuel production were held constant, there is no significant relationship between income inequality and CO2 emissions per capita across the 157 countries. However, a non-significant result doesn't automatically prove that no relationship exists.
+
+The confidence interval can help us in assessing the direction and magnitude of any possible effect. It crosses zero, so we don't know the direction; however, the interval does show that, if any, the relationship is small, ranging from about a 1.5% decrease to a 0.6% increase in CO2 per Gini point.
+
+The negative relationship we observed in the raw data is largely explained by income. After accounting for income, little of the Gini relationship remains.
+
+Now let's compare with Ravallion et al. (2000), who, if we recall, found a small, significant negative relationship. My estimate is also negative but not significant. Part of the reason their estimate was statistically significant is that each country's Gini was repeated across 738 country-years and treated as independent, which made their standard error very small. So it goes to show that statistical significance depends partly on how the data are structured. Again, it's important to note that because our data and methods differ, the two results can be compared only loosely.
+
+# Limitations
+
+- Governance was not included in the model even though we identified it as a confounder, so the results of this analysis should be interpreted as associations rather than causal effects. We did not find a significant relationship anyway.
+- We used the average of SWIID's 100 Gini estimates which made the confidence intervals narrower than they should have been, so our results are likely even less significant than we reported.
+- Errors in how SWIID estimated Gini values could flatten β1 toward zero.
+- Neighboring countries are not fully independent of each other, which could've made the standard errors too small.
+- The fossil production variable included exports, so it overstated how much fuel exporting countries actually burn at home.
+- The averaging of data from 2010 to 2019 assumed that each country's values didn't change dramatically over the decade.
+- 25 countries were excluded due to missing data, mostly small island states, so the results reflect larger economies.
+- The model somewhat over-predicts CO2 for the richest, highest-emitting countries.
+- The model estimates one average slope for Gini, and the relationship could differ between poorer and richer countries.
+
+# Next Steps
+
+There are many next steps we can take to improve this analysis. We could fit the model to all 100 SWIID versions so that the confidence interval reflects the true uncertainty in the Gini estimates. I would also let the Gini relationship vary by income level, since it could run in opposite directions in poorer and richer countries. I would also let the income relationship curve at high incomes, as Ravallion et al. (2000) did, which could help address the overprediction we observed for the richest countries in the residuals plot. Additionally, having a consumption-based carbon emissions variable that accounts for CO2 from goods a country imports would better reflect who can afford energy-intensive goods. Lastly, a governance measure would address the main unmeasured confounder.
+
+
+# References
+
+- Bolt, J., & van Zanden, J. L. (2024). Maddison style estimates of the evolution of the world economy: A new 2023 update. *Journal of Economic Surveys*, 1–41. https://doi.org/10.1111/joes.12618
+- Energy Institute. (2026). *Statistical Review of World Energy*. https://www.energyinst.org/statistical-review
+- NOAA Global Monitoring Laboratory. (2026). *The NOAA Annual Greenhouse Gas Index (AGGI)*. https://gml.noaa.gov/aggi/aggi.html
+- Our World in Data. (2026). *CO2 and greenhouse gas emissions dataset* [Data set]. https://github.com/owid/co2-data
+- Our World in Data. (2026). *Energy dataset* [Data set]. https://github.com/owid/energy-data
+- Ravallion, M., Heil, M., & Jalan, J. (2000). Carbon emissions and income inequality. *Oxford Economic Papers*, 52(4), 651–669.
+- Solt, F. (2020). Measuring income inequality across countries and over time: The Standardized World Income Inequality Database. *Social Science Quarterly*, 101(3), 1183–1199. SWIID Version 9.92, April 2026.
+- U.S. Energy Information Administration. (2026). *International Energy Data*. https://www.eia.gov/international/data/world
